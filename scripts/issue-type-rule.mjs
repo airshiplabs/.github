@@ -49,15 +49,18 @@ async function gql(query, variables, attempt = 1) {
   }
 }
 
-const ISSUE_TYPES = `query($org: String!) {
-  organization(login: $org) { issueTypes(first: 50) { nodes { id name } } }
-}`;
-
 const OPEN_ISSUES = `query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
-    nodes { ... on Issue { id issueType { name } labels(first: 100) { nodes { id name } } } }
+    nodes {
+      ... on Issue {
+        id
+        issueType { name }
+        labels(first: 100) { nodes { id name } }
+        repository { nameWithOwner issueTypes(first: 50) { nodes { id name } } }
+      }
+    }
   }
 }`;
 
@@ -69,15 +72,14 @@ const REMOVE_LABELS = `mutation($issue: ID!, $labels: [ID!]!) {
   removeLabelsFromLabelable(input: { labelableId: $issue, labelIds: $labels }) { clientMutationId }
 }`;
 
+function typeIdIn(repository, typeName) {
+  const type = repository.issueTypes?.nodes.find((t) => t.name === typeName);
+  if (!type) throw new Error(`${repository.nameWithOwner} has no Issue type "${typeName}"`);
+  return type.id;
+}
+
 async function applyRuleToOpenIssues() {
   if (!TOKEN) throw new Error("GITHUB_TOKEN is required");
-  const typeIdByName = Object.fromEntries(
-    (await gql(ISSUE_TYPES, { org: ORG })).organization.issueTypes.nodes.map((t) => [t.name, t.id]),
-  );
-  for (const name of new Set(Object.values(TYPE_FOR_LABEL))) {
-    if (!typeIdByName[name]) throw new Error(`Org ${ORG} has no Issue type "${name}"`);
-  }
-
   const counts = { compliant: 0, typedFromLabel: 0, labelRemoved: 0, untyped: 0, conflictingLabels: 0 };
   let after = null;
   do {
@@ -88,7 +90,7 @@ async function applyRuleToOpenIssues() {
       const fix = fixFor(issue);
       counts[fix.outcome]++;
       if (DRY_RUN) continue;
-      if (fix.setType) await gql(SET_TYPE, { issue: issue.id, type: typeIdByName[fix.setType] });
+      if (fix.setType) await gql(SET_TYPE, { issue: issue.id, type: typeIdIn(issue.repository, fix.setType) });
       if (fix.removeLabelIds.length) await gql(REMOVE_LABELS, { issue: issue.id, labels: fix.removeLabelIds });
     }
     after = search.pageInfo.hasNextPage ? search.pageInfo.endCursor : null;
