@@ -3,6 +3,10 @@
 # linked PR to In review (and back to In progress when all their open linked
 # PRs are drafts); that is the only Status it writes.
 # Script: scripts/projects-status-sync.mjs
+#
+# Then, on every open issue in the org, it sets a missing Issue type from a
+# type-word label (bug, enhancement, feature, task, epic, idea) and removes
+# those labels. Script: scripts/issue-type-rule.mjs
 name: Projects status sync
 
 on:
@@ -37,6 +41,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: node scripts/projects-status-sync.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.PROJECTS_SYNC_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run == true }}
+      - run: node scripts/issue-type-rule.mjs
+        if: ${{ !cancelled() }}
         env:
           GITHUB_TOKEN: ${{ secrets.PROJECTS_SYNC_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run == true }}
