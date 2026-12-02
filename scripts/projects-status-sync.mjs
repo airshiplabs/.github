@@ -1,5 +1,6 @@
 // Projects status sync: adds every issue and PR on the source projects to the
-// roll-up project, and copies each item's Status. No dependencies; Node 18+.
+// roll-up project, and copies each item's Status. It also adds every other
+// open issue and PR in the org, Status untouched. No dependencies; Node 18+.
 //
 // The only write to the source projects: an issue with an open, non-draft
 // linked PR moves to In review (unless Done or Blocked), and back to In
@@ -98,7 +99,7 @@ function reviewStatus(item) {
 }
 
 const review = { toInReview: 0, toInProgress: 0 };
-const stats = { added: 0, statusChanged: 0, unchanged: 0, draftsSkipped: 0, noAccessSkipped: 0, archivedSkipped: 0, onSeveralProjects: 0 };
+const stats = { added: 0, statusChanged: 0, unchanged: 0, draftsSkipped: 0, noAccessSkipped: 0, archivedSkipped: 0, onSeveralProjects: 0, openOrgItemsAdded: 0 };
 
 // 1. Desired Status per issue/PR, from the source projects.
 const desired = new Map(); // content id -> roll-up Status name
@@ -162,6 +163,33 @@ for (const [contentId, status] of desired) {
   if (!DRY_RUN) await gql(SET, { project: rollup.id, item: target.itemId, field: rollup.field.id, option: optionId[status] });
 }
 
+const OPEN_IN_ORG = `query($q: String!, $after: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $after) {
+    issueCount
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on Issue { id } ... on PullRequest { id } }
+  }
+}`;
+const SEARCH_RESULT_CAP = 1000;
+
+async function addOpenOrgItemsMissingFromRollup(kind) {
+  let after = null;
+  do {
+    const { search } = await gql(OPEN_IN_ORG, { q: `org:${ORG} is:open is:${kind} archived:false`, after });
+    if (search.issueCount > SEARCH_RESULT_CAP) throw new Error(`${search.issueCount} open ${kind} results; GitHub search returns at most ${SEARCH_RESULT_CAP}`);
+    for (const { id } of search.nodes) {
+      if (!id || current.has(id) || desired.has(id)) continue;
+      stats.openOrgItemsAdded++;
+      if (!DRY_RUN) await gql(ADD, { project: rollup.id, content: id });
+    }
+    after = search.pageInfo.hasNextPage ? search.pageInfo.endCursor : null;
+  } while (after);
+}
+
+await addOpenOrgItemsMissingFromRollup("issue");
+await addOpenOrgItemsMissingFromRollup("pr");
+
+console.log(`${DRY_RUN ? "DRY RUN (nothing written): would have " : ""}added ${stats.openOrgItemsAdded} open org issues and PRs that are on no source project`);
 console.log(`${DRY_RUN ? "DRY RUN (nothing written): would have " : ""}moved ${review.toInReview} source issues to In review, ${review.toInProgress} back to In progress`);
 console.log(`${DRY_RUN ? "DRY RUN (nothing written): would have " : ""}added ${stats.added}, statuses changed ${stats.statusChanged}, drafts skipped ${stats.draftsSkipped}`);
 console.log(`Also: unchanged ${stats.unchanged}, not accessible ${stats.noAccessSkipped}, archived in roll-up ${stats.archivedSkipped}, on several source projects ${stats.onSeveralProjects}`);
