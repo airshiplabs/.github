@@ -11,7 +11,8 @@
 // (comma-separated, earlier wins if an item is on several), DRY_RUN=true to
 // only read and log what would change.
 //
-// Logs are counts only: this runs in a public repo, so it never prints titles.
+// Logs are counts only, plus repo names for search coverage. This runs in a
+// public repo, so it never prints titles, tokens, headers, or env values.
 
 const ORG = process.env.ORG || "airshiplabs";
 const ROLLUP = Number(process.env.ROLLUP_PROJECT_NUMBER);
@@ -167,27 +168,45 @@ const OPEN_IN_ORG = `query($q: String!, $after: String) {
   search(query: $q, type: ISSUE, first: 100, after: $after) {
     issueCount
     pageInfo { hasNextPage endCursor }
-    nodes { ... on Issue { id } ... on PullRequest { id } }
+    nodes {
+      ... on Issue { id repository { name } }
+      ... on PullRequest { id repository { name } }
+    }
   }
 }`;
 const SEARCH_RESULT_CAP = 1000;
+const SEARCH_LOG_LABEL = { issue: "issues", pr: "prs" };
+// Repo name -> count of open items this search returned. Names only; no titles.
+const openOrgRepos = { issue: new Map(), pr: new Map() };
 
 async function addOpenOrgItemsMissingFromRollup(kind) {
   let after = null;
+  let issueCount = 0;
+  let fetched = 0;
   do {
     const { search } = await gql(OPEN_IN_ORG, { q: `org:${ORG} is:open is:${kind} archived:false`, after });
+    issueCount = search.issueCount;
     if (search.issueCount > SEARCH_RESULT_CAP) throw new Error(`${search.issueCount} open ${kind} results; GitHub search returns at most ${SEARCH_RESULT_CAP}`);
-    for (const { id } of search.nodes) {
+    fetched += search.nodes.length;
+    for (const { id, repository } of search.nodes) {
+      const name = repository?.name;
+      if (name) openOrgRepos[kind].set(name, (openOrgRepos[kind].get(name) ?? 0) + 1);
       if (!id || current.has(id) || desired.has(id)) continue;
       stats.openOrgItemsAdded++;
       if (!DRY_RUN) await gql(ADD, { project: rollup.id, content: id });
     }
     after = search.pageInfo.hasNextPage ? search.pageInfo.endCursor : null;
   } while (after);
+  console.log(`search ${SEARCH_LOG_LABEL[kind]} issueCount=${issueCount} fetched=${fetched}`);
 }
 
 await addOpenOrgItemsMissingFromRollup("issue");
 await addOpenOrgItemsMissingFromRollup("pr");
+
+const repoNames = [...new Set([...openOrgRepos.issue.keys(), ...openOrgRepos.pr.keys()])].sort();
+for (const name of repoNames) {
+  console.log(`repo ${name} issues=${openOrgRepos.issue.get(name) ?? 0} prs=${openOrgRepos.pr.get(name) ?? 0}`);
+}
 
 console.log(`${DRY_RUN ? "DRY RUN (nothing written): would have " : ""}added ${stats.openOrgItemsAdded} open org issues and PRs that are on no source project`);
 console.log(`${DRY_RUN ? "DRY RUN (nothing written): would have " : ""}moved ${review.toInReview} source issues to In review, ${review.toInProgress} back to In progress`);
