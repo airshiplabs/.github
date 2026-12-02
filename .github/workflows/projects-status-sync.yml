@@ -1,5 +1,6 @@
 # Copies each issue and PR on the product projects into the 🚀 Airship Labs
-# roll-up project, with its Status. First, on the source projects, it moves
+# roll-up project, with its Status, plus every other open issue and PR in the
+# org with Status untouched. First, on the source projects, it moves
 # issues with an open, non-draft linked PR to In review (and back to In
 # progress when all their open linked PRs are drafts); that Status is the only
 # thing it writes there. Script: scripts/projects-status-sync.mjs
