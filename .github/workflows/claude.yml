@@ -5,7 +5,7 @@
 # and comments as the Claude GitHub App, which is installed on every org repo;
 # id-token: write lets the action fetch that app's token.
 #
-# The `authorize` job asks the API for the triggering user's permission on the
+# The `authorize` job asks the API for the mention author's permission on the
 # repo, with no secret in scope; the `claude` job runs only for admin, maintain
 # or write. Outside commenters on public repos can't reach the secret.
 # (author_association isn't used: event payloads hide private org membership,
@@ -37,12 +37,14 @@ jobs:
     outputs:
       allowed: ${{ steps.check.outputs.allowed }}
     steps:
-      - name: Check the triggering user has write access
+      - name: Check the mention author has write access
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          ACTOR: ${{ github.triggering_actor }}
+          # Whoever wrote the @claude text, not github.triggering_actor: on a
+          # re-run that is the person who clicked re-run.
+          ACTOR: ${{ github.event.comment.user.login || github.event.review.user.login || github.event.issue.user.login }}
         run: |
           set -euo pipefail
           permission=$(gh api "repos/$GH_REPO/collaborators/$ACTOR/permission" --jq .permission)
