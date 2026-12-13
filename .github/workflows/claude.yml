@@ -1,0 +1,48 @@
+# Reusable workflow: runs Claude Code when someone with write access mentions
+# @claude in an issue, a PR comment, a PR review, or a review comment.
+#
+# Auth: the caller passes CLAUDE_CODE_OAUTH_TOKEN (org secret). Claude pushes
+# and comments as the Claude GitHub App, which is installed on every org repo;
+# id-token: write lets the action fetch that app's token.
+#
+# claude-code-action ignores mentions from users without write access and from
+# bots, so outside commenters on public repos can't start a run.
+#
+# Callers live in each repo as .github/workflows/claude.yml and pass every
+# trigger below; the mention check lives here so callers stay a few lines.
+name: Claude
+
+on:
+  workflow_call:
+    secrets:
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: true
+
+permissions: {}
+
+jobs:
+  claude:
+    name: claude
+    if: |
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read # read CI results on PRs
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+
+      - name: Run Claude Code
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
