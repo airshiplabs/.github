@@ -1,0 +1,17 @@
+name: tmp authorize probe
+on: pull_request
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ACTOR: ${{ github.triggering_actor }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/collaborators/$ACTOR/permission" --jq .permission
+          gh api "repos/$GH_REPO/collaborators/octocat/permission" --jq .permission
+          gh api "repos/$GH_REPO/collaborators/github-actions%5Bbot%5D/permission" --jq .permission || echo "bot lookup failed (exit $?)"
