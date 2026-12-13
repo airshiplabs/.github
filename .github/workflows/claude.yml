@@ -5,8 +5,9 @@
 # and comments as the Claude GitHub App, which is installed on every org repo;
 # id-token: write lets the action fetch that app's token.
 #
-# claude-code-action ignores mentions from users without write access and from
-# bots, so outside commenters on public repos can't start a run.
+# Only org owners, members and collaborators can start a run (checked in the
+# job's `if`), and claude-code-action also refuses users without write access
+# and bots, so outside commenters on public repos can't reach the secret.
 #
 # Callers live in each repo as .github/workflows/claude.yml and pass every
 # trigger below; the mention check lives here so callers stay a few lines.
@@ -24,10 +25,14 @@ jobs:
   claude:
     name: claude
     if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)) ||
+      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude') &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)) ||
+      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')) &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
