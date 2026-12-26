@@ -21,7 +21,7 @@ jobs:
   auto-merge:
     name: review-auto-merge
     if: github.event.pull_request.user.login != 'dependabot[bot]'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       contents: write # gh pr merge

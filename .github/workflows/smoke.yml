@@ -173,7 +173,7 @@ jobs:
       ${{ !cancelled() &&
       !(needs.signed-out.result == 'success' && needs.signed-out.outputs.clear == 'true') &&
       !(needs.signed-in.result == 'success' && needs.signed-in.outputs.clear == 'true') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
       issues: write
