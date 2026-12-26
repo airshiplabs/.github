@@ -41,18 +41,22 @@ jobs:
 
           # Read the PR fresh: the event payload can be stale when events land close together.
           pr=$(gh api "repos/$GH_REPO/pulls/$PR")
-          # Changed paths, including the old path of a rename.
-          dotgithub=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
-            --jq '.[] | .filename, .previous_filename // empty | select(startswith(".github/"))')
 
           why=()
           [ "$(jq -r .state <<<"$pr")" = open ] || why+=("not open")
           jq -e 'any(.labels[]; .name == "review:auto")' <<<"$pr" >/dev/null || why+=("no review:auto label")
           [ "$(jq -r .draft <<<"$pr")" = false ] || why+=("draft")
           [ "$(jq -r .base.ref <<<"$pr")" = "$DEFAULT_BRANCH" ] || why+=("base isn't $DEFAULT_BRANCH")
-          [ -z "$dotgithub" ] || why+=("changes .github/ (merge by hand):" "$dotgithub")
           # The files API lists at most 3,000 files, so a bigger PR can't be checked.
           [ "$(jq -r .changed_files <<<"$pr")" -le 3000 ] || why+=("too many files to check")
+
+          # A disqualified PR still needs revocation, but never needs a file listing.
+          if [ ${#why[@]} -eq 0 ]; then
+            # Changed paths, including the old path of a rename.
+            dotgithub=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files?per_page=100" \
+              --jq '.[] | .filename, .previous_filename // empty | select(startswith(".github/"))')
+            [ -z "$dotgithub" ] || why+=("changes .github/ (merge by hand):" "$dotgithub")
+          fi
 
           on=$(jq -r '.auto_merge != null' <<<"$pr")
           url=$(jq -r .html_url <<<"$pr")
