@@ -10,4 +10,4 @@ for script in sorted(root.glob("scripts/*.mjs")):
 tests = sorted(root.glob("scripts/*.test.mjs"))
 if not tests:
     raise SystemExit("No script tests found")
-subprocess.run(["node", "--test", *tests], check=True)
+subprocess.run(["node", "--test", *tests], cwd=root, check=True)
