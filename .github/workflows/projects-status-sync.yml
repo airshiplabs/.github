@@ -40,6 +40,8 @@ jobs:
       PROJECT_NUMBER: "19" # 🚀 Airship Labs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: node scripts/projects-status-sync.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.PROJECTS_SYNC_TOKEN }}
