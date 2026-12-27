@@ -1,0 +1,62 @@
+name: TLA+ model checking
+
+on:
+  workflow_call:
+    inputs:
+      spec_paths: { type: string, default: "specs" }
+      java_version: { type: string, default: "21" }
+      tla_version: { type: string, default: "1.7.4" }
+
+permissions: {}
+
+concurrency:
+  group: reusable-tla-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tla:
+    name: TLA+ model checking
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+      # github.workflow_sha identifies the caller. Validate job.workflow_sha
+      # before checkout so a missing context cannot select the default branch.
+      - name: Resolve the reusable workflow revision
+        id: tools
+        env:
+          JOB: ${{ toJSON(job) }}
+        run: |
+          sha=$(jq -er '.workflow_sha | select(length == 40 and test("^[a-f0-9]{40}$"))' <<< "$JOB")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: airshiplabs/.github
+          ref: ${{ steps.tools.outputs.sha }}
+          path: org-tools
+          sparse-checkout: scripts/tlc-check.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java_version }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/tlc/1.7.4/tla2tools.jar
+          key: tlc-${{ inputs.tla_version }}-936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+      - name: Check TLA+ models
+        working-directory: source
+        env:
+          SPEC_PATHS: ${{ inputs.spec_paths }}
+          TLA_VERSION: ${{ inputs.tla_version }}
+        run: node ../org-tools/scripts/tlc-check.mjs

@@ -9,7 +9,7 @@ const root = new URL("../.github/workflows/", import.meta.url);
 const read = name => readFileSync(new URL(name + ".yml", root), "utf8");
 const tools = [
   "agent-loop-preflight", "check-rust", "check-swift", "check-ts",
-  "file-token-limit", "gitleaks", "semgrep", "zizmor",
+  "file-token-limit", "gitleaks", "semgrep", "tla", "zizmor",
 ];
 
 // actionlint verifies the GitHub schema. Check the repository's stricter conventions here.
