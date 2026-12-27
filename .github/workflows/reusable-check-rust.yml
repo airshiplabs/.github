@@ -1,0 +1,66 @@
+name: Rust
+
+on:
+  workflow_call:
+    inputs:
+      working_directory: { type: string, default: "." }
+      toolchain: { type: string, default: stable }
+      features: { type: string, default: "" }
+      run_audit: { type: boolean, default: true }
+      run_deny: { type: boolean, default: false }
+
+permissions: {}
+
+concurrency:
+  group: reusable-check-rust-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}
+  cancel-in-progress: true
+
+jobs:
+  check-rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Audit locked dependencies
+        if: inputs.run_audit
+        env:
+          VERSION: "0.23.0"
+          SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+        run: |
+          archive="cargo-audit-x86_64-unknown-linux-gnu-v$VERSION"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/audit.tgz" \
+            "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$VERSION/$archive.tgz"
+          echo "$SHA256  $RUNNER_TEMP/audit.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/audit.tgz" -C "$RUNNER_TEMP" "$archive/cargo-audit"
+          "$RUNNER_TEMP/$archive/cargo-audit" audit
+      - name: Check dependency policy
+        if: inputs.run_deny
+        env:
+          VERSION: "0.22.3"
+          SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          archive="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/deny.tgz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$archive.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/deny.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/deny.tgz" -C "$RUNNER_TEMP" "$archive/cargo-deny"
+          "$RUNNER_TEMP/$archive/cargo-deny" deny --locked check
+      - name: Check formatting, lint and test
+        env:
+          RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
+          FEATURES: ${{ inputs.features }}
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+          args=(--locked --workspace)
+          if [ -n "$FEATURES" ]; then args+=(--features "$FEATURES"); fi
+          cargo test "${args[@]}"

@@ -31,6 +31,7 @@ concurrency:
 
 jobs:
   sync:
+    name: sync
     runs-on: ubuntu-latest
     timeout-minutes: 3
     permissions:
@@ -55,6 +56,6 @@ jobs:
       # 60 days without repo activity. Re-enabling on every run resets that.
       - name: Keep the schedule enabled
         if: always()
-        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/projects-status-sync.yml/enable"
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/projects-status-sync.yml/enable"
         env:
           GH_TOKEN: ${{ github.token }}

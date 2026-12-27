@@ -56,12 +56,13 @@ concurrency:
 
 jobs:
   signed-out:
+    name: signed-out
     if: ${{ !inputs.signed_in }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      issues: read
+      issues: read # check for open smoke failures
     outputs:
       clear: ${{ steps.issues.outputs.clear }}
     steps: &steps
@@ -156,18 +157,20 @@ jobs:
           retention-days: 14
 
   signed-in:
+    name: signed-in
     if: ${{ inputs.signed_in }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: ${{ inputs.environment }}
     permissions:
       contents: read
-      issues: read
+      issues: read # check for open smoke failures
     outputs:
       clear: ${{ steps.issues.outputs.clear }}
     steps: *steps
 
   report:
+    name: report
     needs: [signed-out, signed-in]
     if: >-
       ${{ !cancelled() &&
@@ -176,7 +179,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:
-      issues: write
+      issues: write # report and close smoke failures
     steps:
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:

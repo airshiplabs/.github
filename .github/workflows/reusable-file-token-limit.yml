@@ -1,0 +1,62 @@
+name: File token limit
+
+on:
+  workflow_call:
+    inputs:
+      token_limit: { type: number, default: 5000 }
+      ignore_file: { type: string, default: "" }
+
+permissions: {}
+
+concurrency:
+  group: reusable-file-token-limit-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  file-token-limit:
+    name: File token limit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: source
+      # github.workflow_sha identifies the caller. Validate job.workflow_sha
+      # before checkout so a missing context cannot select the default branch.
+      - name: Resolve the reusable workflow revision
+        id: tools
+        env:
+          JOB: ${{ toJSON(job) }}
+        run: |
+          sha=$(jq -er '.workflow_sha | select(test("^[a-f0-9]{40}$"))' <<< "$JOB")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: airshiplabs/.github
+          ref: ${{ steps.tools.outputs.sha }}
+          path: org-tools
+          sparse-checkout: scripts/file-token-limit.mjs
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Check changed Git blobs
+        working-directory: source
+        env:
+          TOKEN_LIMIT: ${{ inputs.token_limit }}
+          IGNORE_FILE: ${{ inputs.ignore_file }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) set -- --pr "$BASE" "$PR_HEAD" ;;
+            push) set -- --push "$BASE" ;;
+            *) set -- --all ;;
+          esac
+          node ../org-tools/scripts/file-token-limit.mjs "$@"

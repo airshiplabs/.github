@@ -1,0 +1,80 @@
+name: Gitleaks
+
+on:
+  workflow_call:
+    inputs:
+      upload_sarif: { type: boolean, default: true }
+      config_path: { type: string, default: "" }
+      fail_on_findings: { type: boolean, default: true }
+
+permissions: {}
+
+concurrency:
+  group: reusable-gitleaks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # identify the run for SARIF
+      security-events: write # upload SARIF when enabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          fetch-depth: 0
+      - name: Verify release and scan commits
+        working-directory: source
+        env:
+          VERSION: "8.30.1"
+          TAG_COMMIT: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
+          CONFIG: ${{ inputs.config_path }}
+          FAIL: ${{ inputs.fail_on_findings }}
+        run: |
+          set -euo pipefail
+          tag=$(git ls-remote --exit-code --refs https://github.com/gitleaks/gitleaks.git "refs/tags/v$VERSION")
+          test "${tag%%[[:space:]]*}" = "$TAG_COMMIT"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks.tgz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tgz" -C "$RUNNER_TEMP" gitleaks
+          range=--all
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            read -ra parents <<< "$(git show -s --format=%P HEAD)"
+            if [[ ${#parents[@]} == 2 && "${parents[1]}" == "$TIP" ]]; then
+              BASE=${parents[0]}
+            fi
+          fi
+          if [ -n "$BASE" ] && git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+            range="$BASE..$TIP"
+          fi
+          args=(git . --redact --no-banner --report-format sarif --report-path ../gitleaks.sarif)
+          if [ -n "$CONFIG" ]; then args+=(--config "$CONFIG"); fi
+          # Distinguish findings from operational failures in report-only runs.
+          rc=0
+          "$RUNNER_TEMP/gitleaks" "${args[@]}" --log-opts="$range" --exit-code 42 || rc=$?
+          if [ "$rc" = 42 ] && [ "$FAIL" = false ]; then exit 0; fi
+          exit "$rc"
+
+      - name: Require a scanner report
+        if: always()
+        run: test -s gitleaks.sarif
+
+      - name: Upload SARIF
+        if: >-
+          always() && inputs.upload_sarif && hashFiles('gitleaks.sarif') != '' &&
+          github.actor != 'dependabot[bot]' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          checkout_path: ${{ github.workspace }}/source
+          sarif_file: gitleaks.sarif
+          category: gitleaks
