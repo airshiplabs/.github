@@ -1,0 +1,75 @@
+name: Semgrep
+
+on:
+  workflow_call:
+    inputs:
+      configs: { type: string, default: "p/default p/secrets p/github-actions" }
+      custom_config: { type: string, default: "" }
+      paths: { type: string, default: "." }
+      upload_sarif: { type: boolean, default: true }
+      strict: { type: boolean, default: true }
+
+permissions: {}
+
+concurrency:
+  group: reusable-semgrep-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    name: Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read # identify the run for SARIF
+      security-events: write # upload SARIF when enabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+          fetch-depth: 0
+      - name: Scan and reject findings or incomplete analysis
+        working-directory: source
+        env:
+          CONFIGS: ${{ inputs.configs }}
+          CUSTOM: ${{ inputs.custom_config }}
+          PATHS: ${{ inputs.paths }}
+          STRICT: ${{ inputs.strict }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          read -ra configs <<< "$CONFIGS"
+          read -ra paths <<< "$PATHS"
+          args=(scan --metrics=off --disable-version-check --error --sarif-output=/reports/semgrep.sarif --json-output=/reports/result.json)
+          if [ "$STRICT" = true ]; then args+=(--strict); fi
+          for config in "${configs[@]}"; do args+=(--config "$config"); done
+          if [ -n "$CUSTOM" ]; then args+=(--config "$CUSTOM"); fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            args+=(--baseline-commit "${PR_BASE:?missing PR base}")
+          fi
+          mkdir ../reports
+          rc=0
+          docker run --rm -v "$PWD:/src" -v "$GITHUB_WORKSPACE/reports:/reports" -w /src \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/src \
+            semgrep/semgrep:1.186.0@sha256:6e1b04340e60e910fbb4ddbf3c857ab0918f064417ad5ac530014ccb3cf8c8f1 \
+            semgrep "${args[@]}" -- "${paths[@]}" > /dev/null || rc=$?
+          mv ../reports/semgrep.sarif ../semgrep.sarif
+          jq -e '.errors == [] and .results == []' ../reports/result.json
+          exit "$rc"
+
+      - name: Require a scanner report
+        if: always()
+        run: test -s semgrep.sarif
+
+      - name: Upload SARIF
+        if: >-
+          always() && inputs.upload_sarif && hashFiles('semgrep.sarif') != '' &&
+          github.actor != 'dependabot[bot]' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          checkout_path: ${{ github.workspace }}/source
+          sarif_file: semgrep.sarif
+          category: semgrep

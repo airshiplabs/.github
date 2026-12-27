@@ -1,0 +1,66 @@
+name: Zizmor
+
+on:
+  workflow_call:
+    inputs:
+      min_severity: { type: string, default: medium }
+      pedantic: { type: boolean, default: true }
+      upload_sarif: { type: boolean, default: false }
+      zizmor_version: { type: string, default: "1.33.1" }
+
+permissions: {}
+
+concurrency:
+  group: reusable-zizmor-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: Zizmor
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read # identify the run for SARIF
+      security-events: write # upload SARIF when enabled
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: source
+      - name: Verify and run zizmor
+        working-directory: source
+        env:
+          VERSION: ${{ inputs.zizmor_version }}
+          SHA256: 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+          SEVERITY: ${{ inputs.min_severity }}
+          PEDANTIC: ${{ inputs.pedantic }}
+        run: |
+          set -euo pipefail
+          test "$VERSION" = 1.33.1
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zizmor.tgz" \
+            "https://github.com/zizmorcore/zizmor/releases/download/v$VERSION/zizmor-x86_64-unknown-linux-gnu.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/zizmor.tgz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/zizmor.tgz" -C "$RUNNER_TEMP" zizmor
+          args=(--offline --strict-collection --min-severity "$SEVERITY")
+          if [ "$PEDANTIC" = true ]; then args+=(--pedantic); fi
+          args+=(.github/workflows)
+          if [ -d .github/actions ]; then args+=(.github/actions); fi
+          # SARIF mode returns success even for findings. Enforce the filtered results.
+          "$RUNNER_TEMP/zizmor" --format sarif "${args[@]}" > ../zizmor.sarif
+          jq -e '.runs | length > 0 and all(.[]; .results == [])' ../zizmor.sarif
+
+      - name: Require a scanner report
+        if: always()
+        run: test -s zizmor.sarif
+
+      - name: Upload SARIF
+        if: >-
+          always() && inputs.upload_sarif && hashFiles('zizmor.sarif') != '' &&
+          github.actor != 'dependabot[bot]' &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          checkout_path: ${{ github.workspace }}/source
+          sarif_file: zizmor.sarif
+          category: zizmor

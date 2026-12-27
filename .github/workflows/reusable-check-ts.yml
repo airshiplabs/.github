@@ -1,0 +1,118 @@
+name: TypeScript
+
+on:
+  workflow_call:
+    inputs:
+      package_manager: { type: string, default: auto }
+      working_directory: { type: string, default: "." }
+      node_version_file: { type: string, default: .node-version }
+      postgres_version: { type: string, default: "" }
+      run_build: { type: boolean, default: true }
+      run_tlc: { type: boolean, default: false }
+      run_e2e: { type: boolean, default: false }
+      run_audit: { type: boolean, default: true }
+
+permissions: {}
+
+concurrency:
+  group: reusable-check-ts-${{ github.workflow }}-${{ github.ref }}-${{ inputs.working_directory }}
+  cancel-in-progress: true
+
+jobs:
+  check-ts:
+    name: TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.run_e2e && 20 || 15 }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working_directory }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select package manager and Node version
+        id: select
+        env:
+          PM: ${{ inputs.package_manager }}
+          VERSION_FILE: ${{ inputs.node_version_file }}
+        run: |
+          if [ "$PM" = auto ]; then
+            if [ -f bun.lock ] || [ -f bun.lockb ]; then PM=bun
+            elif [ -f pnpm-lock.yaml ]; then PM=pnpm
+            else PM=npm; fi
+          fi
+          case "$PM" in
+            bun|pnpm|npm) echo "pm=$PM" >> "$GITHUB_OUTPUT" ;;
+            *) exit 1 ;;
+          esac
+          if [ "$VERSION_FILE" = .node-version ] && [ ! -f "$VERSION_FILE" ]; then
+            echo "fallback=24" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ steps.select.outputs.fallback }}
+          node-version-file: ${{ format('{0}/{1}', inputs.working_directory, inputs.node_version_file) }}
+          package-manager-cache: false
+      - if: steps.select.outputs.pm == 'bun'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: ${{ inputs.working_directory }}/package.json
+          no-cache: true
+      - if: steps.select.outputs.pm == 'pnpm'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: ${{ inputs.working_directory }}/package.json
+
+      - name: Start local test database
+        if: inputs.postgres_version != ''
+        env:
+          VERSION: ${{ inputs.postgres_version }}
+        run: |
+          case "$VERSION" in
+            16) digest=8c56a5f8982cf54400049fdfa1887ac6c3894f9a3c2e1c96646a69a7b9751084 ;;
+            17) digest=00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57 ;;
+            18) digest=6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc ;;
+            *) echo "Expected PostgreSQL 16, 17 or 18"; exit 1 ;;
+          esac
+          docker run -d --name test-db -p 127.0.0.1:5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust \
+            "postgres:$VERSION@sha256:$digest"
+          timeout 60 bash -c 'until docker exec test-db pg_isready -h 127.0.0.1 -U postgres; do sleep 1; done'
+          echo 'DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres' >> "$GITHUB_ENV"
+
+      - name: Verify TLC
+        if: inputs.run_tlc
+        env:
+          VERSION: "1.7.4"
+          SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+        run: |
+          jar="$RUNNER_TEMP/tla2tools.jar"
+          curl -fsSL --retry 3 -o "$jar" "https://github.com/tlaplus/tlaplus/releases/download/v$VERSION/tla2tools.jar"
+          echo "$SHA256  $jar" | sha256sum -c -
+          echo "TLA2TOOLS_JAR=$jar" >> "$GITHUB_ENV"
+
+      - name: Install locked dependencies and check the application
+        env:
+          PM: ${{ steps.select.outputs.pm }}
+          AUDIT: ${{ inputs.run_audit }}
+          TLC: ${{ inputs.run_tlc }}
+          BUILD: ${{ inputs.run_build }}
+          E2E: ${{ inputs.run_e2e }}
+        run: |
+          set -euo pipefail
+          case "$PM" in
+            npm) npm ci ;;
+            *) "$PM" install --frozen-lockfile ;;
+          esac
+          "$PM" run lint
+          "$PM" run format:check
+          "$PM" run typecheck
+          "$PM" run test
+          if [ "$TLC" = true ]; then "$PM" run tlc; fi
+          if [ "$BUILD" = true ]; then "$PM" run build; fi
+          if [ "$E2E" = true ]; then
+            node_modules/.bin/playwright install --with-deps chromium
+            "$PM" run e2e
+          fi
+          if [ "$AUDIT" = true ]; then "$PM" audit; fi

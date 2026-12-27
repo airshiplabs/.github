@@ -61,10 +61,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
-      contents: write
-      pull-requests: write
-      issues: write
-      id-token: write
+      contents: write # push requested edits
+      pull-requests: write # reply to reviews
+      issues: write # reply to issues
+      id-token: write # obtain a scoped app token
       actions: read # read CI results on PRs
     steps:
       - name: Checkout repository

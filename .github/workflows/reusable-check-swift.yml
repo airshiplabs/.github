@@ -1,0 +1,56 @@
+name: Swift
+
+on:
+  workflow_call:
+    inputs:
+      runs_on: { type: string, default: macos-15 }
+      package_path: { type: string, default: "." }
+      strict_concurrency: { type: boolean, default: true }
+      linter: { type: string, default: auto }
+      verify_command: { type: string, default: "" }
+
+permissions: {}
+
+concurrency:
+  group: reusable-check-swift-${{ github.workflow }}-${{ github.ref }}-${{ inputs.package_path }}
+  cancel-in-progress: true
+
+jobs:
+  check-swift:
+    name: Swift
+    runs-on: ${{ inputs.runs_on }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.package_path }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint Swift sources
+        env:
+          LINTER: ${{ inputs.linter }}
+        run: |
+          if [ "$LINTER" = auto ]; then
+            if [ -f .swiftlint.yml ]; then LINTER=swiftlint; else LINTER=swift-format; fi
+          fi
+          case "$LINTER" in
+            swift-format) git ls-files -z -- '*.swift' | xargs -0 swift format lint --strict ;;
+            swiftlint) swiftlint lint --strict ;;
+            *) exit 1 ;;
+          esac
+      - name: Test the package
+        env:
+          STRICT: ${{ inputs.strict_concurrency }}
+        run: |
+          args=()
+          if [ -f Package.resolved ]; then args+=(--force-resolved-versions); fi
+          if [ "$STRICT" = true ]; then args+=(-Xswiftc -strict-concurrency=complete); fi
+          swift test "${args[@]}"
+      - name: Run caller verification
+        if: inputs.verify_command != ''
+        env:
+          VERIFY: ${{ inputs.verify_command }}
+        run: bash -euo pipefail -c "$VERIFY"

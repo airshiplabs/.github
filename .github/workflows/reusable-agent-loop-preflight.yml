@@ -1,0 +1,129 @@
+name: Agent loop preflight
+
+on:
+  workflow_call:
+    inputs:
+      config_path: { type: string, default: .github/agent-loop.json }
+      scratch_branch: { type: string, default: loop--preflight-scratch }
+    secrets:
+      AGENT_LOOP_GH_TOKEN: { required: false }
+      CLAUDE_CODE_OAUTH_TOKEN: { required: false }
+      AGENT_LOOP_SIGNING_KEY: { required: false }
+
+permissions: {}
+
+concurrency:
+  group: reusable-agent-loop-preflight-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  config:
+    name: Config
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.validate.outputs.version }}
+      model: ${{ steps.validate.outputs.model }}
+      account: ${{ steps.validate.outputs.account }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate configuration without credentials
+        id: validate
+        env:
+          CONFIG: ${{ inputs.config_path }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git show "HEAD:$CONFIG" | jq -esr '
+            if length == 1 and (.[0] |
+              .schemaVersion == 1 and
+              (.actsAs | test("\\A[A-Za-z0-9-]+\\z")) and
+              (.claudeCodeVersion | test("\\A[0-9]+[.][0-9]+[.][0-9]+\\z")) and
+              (.models.probe | test("\\A[A-Za-z0-9][A-Za-z0-9._-]*\\z")))
+            then .[0] | "version=\(.claudeCodeVersion)\nmodel=\(.models.probe)\naccount=\(.actsAs)"
+            else error("Invalid agent loop configuration") end
+          ' >> "$GITHUB_OUTPUT"
+
+  logins:
+    name: Logins
+    needs: config
+    if: >-
+      github.actor != 'dependabot[bot]' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Verify the account and issue access
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_LOOP_GH_TOKEN }}
+          EXPECTED: ${{ needs.config.outputs.account }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -n "$GH_TOKEN"
+          test "$(gh api user --jq .login)" = "$EXPECTED"
+          gh issue list --repo "$GITHUB_REPOSITORY" --limit 1 --json number > /dev/null
+
+      - name: Verify a signed commit on a unique scratch branch
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_LOOP_GH_TOKEN }}
+          SIGNING_KEY: ${{ secrets.AGENT_LOOP_SIGNING_KEY }}
+          PREFIX: ${{ inputs.scratch_branch }}
+        run: |
+          set -euo pipefail
+          [[ "$PREFIX" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]]
+          ref="refs/heads/$PREFIX-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "${SIGNING_KEY:?missing signing key}" > "$key"
+          unset SIGNING_KEY
+          git config user.name "$(gh api user --jq .login)"
+          git config user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
+          commit=$(git -c gpg.format=ssh -c user.signingkey="$key" commit-tree -S \
+            'HEAD^{tree}' -p HEAD -m "Verify agent signing [skip ci]")
+          rm -f "$key"
+          git config --local credential.helper '!gh auth git-credential'
+          # Require a new ref and only remove it if it still points to this commit.
+          git push --force-with-lease="$ref:" origin "$commit:$ref"
+          cleanup() {
+            git push --force-with-lease="$ref:$commit" origin ":$ref" || exit 1
+          }
+          trap cleanup EXIT
+          gh api "repos/$GITHUB_REPOSITORY/commits/$commit" --jq .commit.verification | \
+            jq -e '.verified == true and .reason == "valid"'
+
+      - name: Verify the configured native CLI
+        working-directory: ${{ runner.temp }}
+        env:
+          VERSION: ${{ needs.config.outputs.version }}
+        run: |
+          set -euo pipefail
+          url="https://downloads.claude.ai/claude-code-releases/$VERSION"
+          checksum=$(curl -fsSL --retry 3 "$url/manifest.json" | jq -er '.platforms["linux-x64"].checksum')
+          [[ "$checksum" =~ ^[a-f0-9]{64}$ ]]
+          curl -fsSL --retry 3 -o claude "$url/linux-x64/claude"
+          echo "$checksum  claude" | sha256sum -c -
+          chmod 700 claude
+
+      - name: Verify headless login without tools
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ needs.config.outputs.model }}
+        run: |
+          set -euo pipefail
+          test -n "$CLAUDE_CODE_OAUTH_TOKEN"
+          ./claude -p 'Reply with exactly PREFLIGHT_OK' \
+            --model "$MODEL" --tools "" --strict-mcp-config --no-session-persistence --output-format json |
+            jq -e '.is_error == false and .result == "PREFLIGHT_OK"'
