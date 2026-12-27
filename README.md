@@ -26,14 +26,21 @@ Fork PRs and Dependabot skip uploads.
 | [Swift](.github/workflows/reusable-check-swift.yml) | Provide a Swift package. Set verify_command only to trusted, fixed shell code. |
 | [Agent preflight](.github/workflows/reusable-agent-loop-preflight.yml) | Call with no secrets on PRs. Pass the three named secrets only on scheduled or manual main runs. The GitHub token needs issue read and contents write for a temporary, run-specific branch. |
 
-Run `node scripts/file-token-limit.mjs` from the repository root with Node 24
-and Git 2.43+ to check the index. The default limit is 20,000 bytes. Existing
-oversized text must shrink when edited. Renames count as new paths. Binary
-files, links, submodules and files marked linguist-generated are excluded.
-Put one glob per line in .file-token-limit.ignore or scripts/file-token-limit.ignore.
-The root file takes precedence. Names match at any depth, paths start at the
-repository root and a trailing slash selects a directory. Lines starting with
-`#` are comments.
+### File token limit
+
+The [reusable workflow](.github/workflows/reusable-file-token-limit.yml) runs
+the [File token limit Action](https://github.com/airshiplabs/file-token-limit).
+Set `token_limit` to a positive integer (default 5,000 tokens, or 20,000 bytes).
+Existing oversized text files must shrink when edited. Renames count as new paths.
+
+Set `ignore_file` to a repository-relative path. The default empty string
+selects `.file-token-limit.ignore`, then `scripts/file-token-limit.ignore` if the
+root file is absent. See the [exclusion rules](https://github.com/airshiplabs/file-token-limit#exclusions)
+for supported globs and Git attributes.
+
+To check staged changes locally, run the [CLI](https://github.com/airshiplabs/file-token-limit#cli)
+from the repository you want to check. With a sibling checkout of the Action,
+run `node ../file-token-limit/bin/file-token-limit.mjs --staged`.
 
 ### TLA+ model checks
 

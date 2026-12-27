@@ -47,6 +47,21 @@ for (const tool of tools) {
   });
 }
 
+test("file token limit keeps caller defaults and forwards both inputs to the action", () => {
+  const yaml = read("reusable-file-token-limit");
+  assert.ok(yaml.includes("token_limit: { type: number, default: 5000 }"));
+  assert.ok(yaml.includes('ignore_file: { type: string, default: "" }'));
+  assert.match(yaml, /^    name: File token limit$/m);
+  const steps = yaml.split(/^      - /m);
+  const checkout = steps.find(step => step.startsWith("uses: actions/checkout@"));
+  assert.ok(checkout);
+  assert.match(checkout, /^          fetch-depth: 0$/m);
+  const action = steps.find(step => step.startsWith("uses: airshiplabs/file-token-limit@"));
+  assert.ok(action);
+  assert.ok(action.includes("token-limit: ${{ inputs.token_limit }}"));
+  assert.ok(action.includes("ignore-file: ${{ inputs.ignore_file }}"));
+});
+
 test("report uploads exclude fork PRs and dependency bots, even after scanner failure", () => {
   for (const tool of ["zizmor", "gitleaks", "semgrep"]) {
     const yaml = read("reusable-" + tool);
