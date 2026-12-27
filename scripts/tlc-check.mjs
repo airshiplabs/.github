@@ -6,6 +6,7 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 export const version = "1.7.4";
 export const checksum = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88";
@@ -15,18 +16,35 @@ function sha256(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
 }
 
+async function downloadJar() {
+  const attempts = 3;
+  for (let attempt = 1; ; attempt++) {
+    if (attempt > 1) await delay(500 * (attempt - 1));
+    let response;
+    try {
+      response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt === attempts) throw error;
+      continue;
+    }
+    await response.body?.cancel();
+    if (attempt === attempts || (response.status !== 429 && response.status < 500)) {
+      throw new Error("TLC download failed with HTTP " + response.status);
+    }
+  }
+}
+
 export async function cachedJar(cache) {
   mkdirSync(cache, { recursive: true });
   const jar = join(cache, "tla2tools.jar");
   const existing = lstatSync(jar, { throwIfNoEntry: false });
   if (existing) {
     if (existing.isFile() && sha256(readFileSync(jar)) === checksum) return jar;
-    rmSync(jar, { force: true });
+    rmSync(jar, { recursive: true, force: true });
   }
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error("TLC download failed with HTTP " + response.status);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const bytes = await downloadJar();
   if (sha256(bytes) !== checksum) throw new Error("TLC download checksum mismatch");
 
   // Stage on the same filesystem so concurrent readers see only a complete jar.
@@ -47,7 +65,7 @@ function resolveJar() {
     throw new Error("Unsupported TLA+ tools version. Expected " + version);
   }
   if (!TLA2TOOLS_JAR) return cachedJar(join(homedir(), ".cache", "tlc", version));
-  const jar = resolve(TLA2TOOLS_JAR);
+  const jar = realpathSync(TLA2TOOLS_JAR);
   if (!lstatSync(jar).isFile()) throw new Error("Expected a local jar file");
   if (TLA2TOOLS_SHA256 !== undefined && sha256(readFileSync(jar)) !== TLA2TOOLS_SHA256) {
     throw new Error("Local TLC jar checksum mismatch");
@@ -55,10 +73,14 @@ function resolveJar() {
   return jar;
 }
 
-export function judge(name, config, status, output) {
+export function expectedError(name, config) {
   const headers = [...config.matchAll(/^[ \t]*\\\*[ \t]*expect:([^\r\n]*)/gm)];
   const expected = headers[0]?.[1].trim();
   if (headers.length > 1 || expected === "") throw new Error("Invalid expect header in " + name);
+  return expected;
+}
+
+export function judge(name, expected, status, output) {
   const violates = name.endsWith(".violates.cfg");
   const completed = output.includes("Model checking completed. No error has been found.");
   if (!violates && !expected) return status === 0 && completed;
@@ -89,16 +111,17 @@ function check(jar, config) {
   if (!/^[A-Za-z0-9_]+$/.test(module)) throw new Error("Invalid module name in " + name);
   const scratch = mkdtempSync(join(tmpdir(), "tlc-"));
   try {
-    cpSync(dirname(config), scratch, { recursive: true });
-    const contents = readFileSync(join(scratch, name), "utf8");
+    const work = join(scratch, "spec");
+    cpSync(dirname(config), work, { recursive: true });
+    const expected = expectedError(name, readFileSync(join(work, name), "utf8"));
     const result = spawnSync("java", [
       "-XX:+UseParallelGC", "-cp", jar, "tlc2.TLC", "-workers", "auto",
-      "-metadir", "states", "-config", name, module + ".tla",
-    ], { cwd: scratch, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      "-metadir", join(scratch, "states"), "-config", name, module + ".tla",
+    ], { cwd: work, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
     if (result.error) throw result.error;
     const output = result.stdout + "\n" + result.stderr;
     const label = relative(process.cwd(), config);
-    if (judge(name, contents, result.status, output)) {
+    if (judge(name, expected, result.status, output)) {
       console.log("ok", label);
     } else {
       console.error("FAIL", label, result.signal ?? result.status, output);
