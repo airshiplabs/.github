@@ -1,0 +1,53 @@
+name: Reusable workflow canary
+
+on:
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: canary-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  zizmor:
+    name: Test zizmor
+    permissions:
+      contents: read
+      actions: read # identify the scan
+      security-events: write # permit the scanner job
+    uses: airshiplabs/.github/.github/workflows/reusable-zizmor.yml@22a4ec579f54b06f51bab630c1a988fbd409c375 # PR candidate
+    with:
+      upload_sarif: false
+
+  gitleaks:
+    name: Test gitleaks
+    permissions:
+      contents: read
+      actions: read # identify the scan
+      security-events: write # permit the scanner job
+    uses: airshiplabs/.github/.github/workflows/reusable-gitleaks.yml@22a4ec579f54b06f51bab630c1a988fbd409c375 # PR candidate
+    with:
+      upload_sarif: false
+
+  semgrep:
+    name: Test semgrep
+    permissions:
+      contents: read
+      actions: read # identify the scan
+      security-events: write # permit the scanner job
+    uses: airshiplabs/.github/.github/workflows/reusable-semgrep.yml@22a4ec579f54b06f51bab630c1a988fbd409c375 # PR candidate
+    with:
+      upload_sarif: false
+
+  file-token-limit:
+    name: Test file-token-limit
+    permissions:
+      contents: read
+    uses: airshiplabs/.github/.github/workflows/reusable-file-token-limit.yml@22a4ec579f54b06f51bab630c1a988fbd409c375 # PR candidate
+
+  preflight:
+    name: Test config without credentials
+    permissions:
+      contents: read
+    uses: airshiplabs/.github/.github/workflows/reusable-agent-loop-preflight.yml@22a4ec579f54b06f51bab630c1a988fbd409c375 # PR candidate

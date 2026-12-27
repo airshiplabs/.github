@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "actsAs": "example",
+  "claudeCodeVersion": "2.1.332",
+  "models": { "probe": "example-model" }
+}
