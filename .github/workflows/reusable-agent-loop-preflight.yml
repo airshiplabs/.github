@@ -92,11 +92,13 @@ jobs:
           commit=$(git -c gpg.format=ssh -c user.signingkey="$key" commit-tree -S \
             'HEAD^{tree}' -p HEAD -m "Verify agent signing [skip ci]")
           rm -f "$key"
-          git config --local credential.helper '!gh auth git-credential'
+          push_scratch() {
+            git -c credential.helper= -c credential.helper='!gh auth git-credential' push "$@"
+          }
           # Require a new ref and only remove it if it still points to this commit.
-          git push --force-with-lease="$ref:" origin "$commit:$ref"
+          push_scratch --force-with-lease="$ref:" origin "$commit:$ref"
           cleanup() {
-            git push --force-with-lease="$ref:$commit" origin ":$ref" || exit 1
+            push_scratch --force-with-lease="$ref:$commit" origin ":$ref" || exit 1
           }
           trap cleanup EXIT
           gh api "repos/$GITHUB_REPOSITORY/commits/$commit" --jq .commit.verification | \
@@ -126,4 +128,4 @@ jobs:
           test -n "$CLAUDE_CODE_OAUTH_TOKEN"
           ./claude -p 'Reply with exactly PREFLIGHT_OK' \
             --model "$MODEL" --tools "" --strict-mcp-config --no-session-persistence --output-format json |
-            jq -e '.is_error == false and .result == "PREFLIGHT_OK"'
+            jq -e '.is_error == false and (.result | gsub("^\\s+|\\s+$"; "")) == "PREFLIGHT_OK"'

@@ -48,6 +48,11 @@ jobs:
           if [ -d .github/actions ]; then args+=(.github/actions); fi
           # SARIF mode returns success even for findings. Enforce the filtered results.
           "$RUNNER_TEMP/zizmor" --format sarif "${args[@]}" > ../zizmor.sarif
+          jq -r '
+            .runs[].results[] | .locations[0].physicalLocation as $loc |
+            "zizmor: \($loc.artifactLocation.uri):\($loc.region.startLine) [\(.ruleId)] \(.message.text)" |
+            @json
+          ' ../zizmor.sarif
           jq -e '.runs | length > 0 and all(.[]; .results == [])' ../zizmor.sarif
 
       - name: Require a scanner report

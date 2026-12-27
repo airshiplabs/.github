@@ -18,8 +18,8 @@ Fork PRs and Dependabot skip uploads.
 | --- | --- |
 | [Zizmor](.github/workflows/reusable-zizmor.yml) | Checks workflows and local actions offline. Only the checksum-pinned version is supported. |
 | [Gitleaks](.github/workflows/reusable-gitleaks.yml) | Scans PR or push commits, otherwise all refs. Redacts findings. |
-| [Semgrep](.github/workflows/reusable-semgrep.yml) | Supply space-separated configs and paths. PR scans use a baseline. Errors and findings fail the job. |
-| [File size](.github/workflows/reusable-file-token-limit.yml) | PRs compare the merge result with its first parent. Pushes compare the before and after commits. Other events check the whole tree. |
+| [Semgrep](.github/workflows/reusable-semgrep.yml) | Supply space-separated configs and paths. PR scans use a baseline. Findings and nonzero exits always fail. Strict mode also rejects reported warnings. |
+| [File size](.github/workflows/reusable-file-token-limit.yml) | PRs use the first parent of a verified PR merge, otherwise the merge base. Pushes use the previous commit when available. Other cases check the whole tree. |
 | [TypeScript](.github/workflows/reusable-check-ts.yml) | Commit a lockfile and declare Bun or pnpm in package.json. Provide lint, format:check, typecheck, test and optionally build, tlc and e2e scripts. Enforce lint warnings in the lint script. TLC receives TLA2TOOLS_JAR. PostgreSQL 16–18 sets DATABASE_URL. |
 | [Rust](.github/workflows/reusable-check-rust.yml) | Commit Cargo.lock. Provide deny.toml for the optional policy check. |
 | [Swift](.github/workflows/reusable-check-swift.yml) | Provide a Swift package. Set verify_command only to trusted, fixed shell code. |

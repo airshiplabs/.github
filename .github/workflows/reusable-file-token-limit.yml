@@ -51,10 +51,11 @@ jobs:
         env:
           TOKEN_LIMIT: ${{ inputs.token_limit }}
           IGNORE_FILE: ${{ inputs.ignore_file }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           case "$GITHUB_EVENT_NAME" in
-            pull_request) set -- --pr "$BASE" ;;
+            pull_request) set -- --pr "$BASE" "$PR_HEAD" ;;
             push) set -- --push "$BASE" ;;
             *) set -- --all ;;
           esac

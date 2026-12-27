@@ -10,16 +10,16 @@ function revision(...args) {
 }
 
 function emptyTree() {
-  return git(["hash-object", "-w", "-t", "tree", "--stdin"], "").toString().trim();
+  return git(["hash-object", "-t", "tree", "--stdin"], "").toString().trim();
 }
 
-export function prBase(parents, base) {
+export function prBase(parents, base, prHead) {
   // A synthetic merge already contains changes from the current target branch.
-  if (parents.length === 2) return parents[0];
+  if (parents.length === 2 && parents[1] === prHead) return parents[0];
   return revision("merge-base", base, "HEAD");
 }
 
-function range(mode, base) {
+function range(mode, base, prHead) {
   if (!mode) {
     const head = revision("rev-parse", "--revs-only", "HEAD");
     return [head || emptyTree(), revision("write-tree")];
@@ -28,9 +28,13 @@ function range(mode, base) {
   if (!/^[0-9a-f]{40}$/.test(base)) throw new Error("Expected a base commit SHA");
   if (mode === "--pr") {
     const parents = revision("show", "-s", "--format=%P", "HEAD").split(" ");
-    return [prBase(parents, base), "HEAD"];
+    return [prBase(parents, base, prHead), "HEAD"];
   }
-  if (mode === "--push") return [/^0+$/.test(base) ? emptyTree() : base, "HEAD"];
+  if (mode === "--push") {
+    // A new branch or force push can leave the old tip outside the fetched history.
+    const type = git(["cat-file", "--batch-check=%(objecttype)"], base + "\n").toString().trim();
+    return [type === "commit" ? base : emptyTree(), "HEAD"];
+  }
   throw new Error("Expected --pr BASE, --push BASE or --all");
 }
 

@@ -27,7 +27,24 @@ function fixture(t) {
 }
 
 test("use the merge's first parent even when the event base is stale", () => {
-  assert.equal(prBase(["current", "topic"], "stale"), "current");
+  assert.equal(prBase(["current", "topic"], "stale", "topic"), "current");
+});
+
+test("a developer merge uses the merge base, including when no PR head is given", () => {
+  const head = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  const parents = ["prior-feature", "upstream"];
+  assert.equal(prBase(parents, head, head), head);
+  assert.equal(prBase(parents, head), head);
+});
+
+test("an unavailable push base checks the entire current tree", () => {
+  const cli = fileURLToPath(new URL("./file-token-limit.mjs", import.meta.url));
+  const options = { encoding: "utf8", env: { ...process.env, TOKEN_LIMIT: "10" } };
+  const all = spawnSync(process.execPath, [cli, "--all"], options);
+  const push = spawnSync(process.execPath, [cli, "--push", "1".repeat(40)], options);
+  assert.match(all.stderr, /"README.md" has/);
+  assert.equal(push.status, 1);
+  assert.equal(push.stderr, all.stderr);
 });
 
 test("changed oversized text must shrink, including same-size rewrites and renames", t => {
