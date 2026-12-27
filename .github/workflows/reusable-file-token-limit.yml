@@ -24,39 +24,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-          path: source
-      # github.workflow_sha identifies the caller. Validate job.workflow_sha
-      # before checkout so a missing context cannot select the default branch.
-      - name: Resolve the reusable workflow revision
-        id: tools
-        env:
-          JOB: ${{ toJSON(job) }}
-        run: |
-          sha=$(jq -er '.workflow_sha | select(test("^[a-f0-9]{40}$"))' <<< "$JOB")
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: airshiplabs/file-token-limit@7b7d000cea9b2241c09057c063fe1b06d5f104b1 # v0.1.0
         with:
-          persist-credentials: false
-          repository: airshiplabs/.github
-          ref: ${{ steps.tools.outputs.sha }}
-          path: org-tools
-          sparse-checkout: scripts/file-token-limit.mjs
-          sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Check changed Git blobs
-        working-directory: source
-        env:
-          TOKEN_LIMIT: ${{ inputs.token_limit }}
-          IGNORE_FILE: ${{ inputs.ignore_file }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          case "$GITHUB_EVENT_NAME" in
-            pull_request) set -- --pr "$BASE" "$PR_HEAD" ;;
-            push) set -- --push "$BASE" ;;
-            *) set -- --all ;;
-          esac
-          node ../org-tools/scripts/file-token-limit.mjs "$@"
+          token-limit: ${{ inputs.token_limit }}
+          ignore-file: ${{ inputs.ignore_file }}
